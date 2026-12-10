@@ -282,10 +282,10 @@ button {
 #table-wrap {
   position: absolute;
   left: 50%;
-  top: 52%;
+  top: 47%;
   transform: translate(-50%, -50%);
-  width: min(88vw, 1180px);
-  height: min(72vh, 680px);
+  width: min(86vw, 1120px);
+  height: min(64vh, calc(100vh - 200px), 600px);
 }
 
 #seat-ring { position: absolute; inset: 0; }
@@ -1183,3 +1183,89 @@ button {
 }
 .tile-name { font-size: 12px; color: var(--silver-dim); white-space: nowrap; }
 .role-tile .role-badge { position: static; display: inline-block; transform: rotate(-2deg); }
+
+/* ============================================================
+   音效与打磨（Task 16）
+   ============================================================ */
+
+#sky::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(1100px 700px at 50% -6%, rgba(255, 214, 150, 0.3), transparent 72%);
+  opacity: 0;
+  transition: opacity 1.2s ease;
+  pointer-events: none;
+}
+body.is-day #sky::before { opacity: 1; }
+body.is-day #moon { filter: saturate(0.65) brightness(1.04); }
+body.is-day .fog { opacity: 0.08; }
+
+.btn:focus-visible,
+.btn-icon:focus-visible {
+  outline: 2px solid rgba(201, 163, 74, 0.75);
+  outline-offset: 2px;
+}
+
+::selection { background: rgba(201, 163, 74, 0.35); color: #fff; }
+
+@media (max-width: 1200px) {
+  .seat { width: 112px; }
+  .seat .avatar { width: 62px; height: 62px; font-size: 26px; }
+  .seat .nameplate { font-size: 11px; padding: 2px 8px; }
+  #scroll-panel { width: 280px; }
+  #action-panel { width: 92vw; }
+  .speech-field { min-width: 150px; }
+}
+
+@media (max-width: 1024px) {
+  body { overflow-x: auto; }
+  #game-screen { min-width: 960px; }
+  .action-card, .speech-panel { max-width: 720px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .star, #moon, .fog { animation: none !important; }
+  .seat.speaking .avatar,
+  .vote-flake,
+  .death-card,
+  .role-tile,
+  .seat .role-badge,
+  .shot-bang,
+  .night-veil,
+  .dawn-veil,
+  .action-card,
+  .speech-panel,
+  .seer-result,
+  .exile-card,
+  .player-death,
+  .gameover-title,
+  .event-banner { animation: none !important; }
+  .flip-inner { transition: none !important; }
+  .bubble { transition: none !important; }
+  .shot-flash { transition: none !important; }
+}
+
+/* ---------- 发言面板横向排布优化 ---------- */
+
+.speech-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px 16px;
+}
+
+/* ---------- 矮视口压缩 ---------- */
+
+@media (max-height: 820px) {
+  #table-wrap { top: 45%; height: min(62vh, calc(100vh - 190px), 560px); }
+  .action-card { padding: 12px 18px; }
+  .speech-panel { gap: 6px; }
+  .speech-field { gap: 4px; font-size: 11.5px; }
+  .speech-field select,
+  .speech-field input { padding: 5px 9px; font-size: 12.5px; }
+  .speech-error { min-height: 0; }
+  .action-buttons { margin-top: 2px; }
+  .action-title { font-size: 17px; }
+  .role-card .role-name { font-size: 44px; }
+  .flip-card { height: min(78vh, 440px); }
+}

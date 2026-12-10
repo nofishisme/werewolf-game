@@ -7,17 +7,124 @@
 
   const el = (id) => document.getElementById(id);
 
-  UI.sound = {
-    muted: false,
-    init() {},
-    toggle() {
-      this.muted = !this.muted;
-      const btn = el('btn-sound');
-      if (btn) btn.textContent = this.muted ? '静音' : '音效';
-      this.play('click');
-    },
-    play() {},
-  };
+  UI.sound = (function () {
+    let ctx = null;
+    let droneOsc = null;
+    let droneGain = null;
+    const api = {
+      muted: false,
+      init() {
+        if (!ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) ctx = new AC();
+        }
+        if (ctx && ctx.state === 'suspended') ctx.resume();
+      },
+      toggle() {
+        api.muted = !api.muted;
+        const btn = el('btn-sound');
+        if (btn) btn.textContent = api.muted ? '静音' : '音效';
+        if (api.muted) stopDrone();
+      },
+      play(name) {
+        if (!ctx || api.muted) return;
+        try {
+          if (name === 'click') tone(620, 0.06, 'triangle', 0.025);
+          else if (name === 'flip') {
+            tone(440, 0.09, 'sine', 0.04);
+            tone(660, 0.12, 'sine', 0.035, 0.07);
+          } else if (name === 'vote') tone(880, 0.05, 'triangle', 0.02);
+          else if (name === 'death') {
+            tone(70, 0.5, 'sine', 0.09);
+            tone(120, 0.25, 'triangle', 0.03, 0.02);
+          } else if (name === 'shot') shot();
+          else if (name === 'dawn') {
+            stopDrone();
+            tone(523, 0.18, 'sine', 0.035);
+            tone(659, 0.22, 'sine', 0.03, 0.16);
+          } else if (name === 'night') startDrone();
+          else if (name === 'win') arp([523, 659, 784, 1047], 0.16);
+          else if (name === 'lose') arp([392, 330, 262, 196], 0.2);
+        } catch (err) {
+          /* 音频失败不影响游戏 */
+        }
+      },
+    };
+
+    function tone(freq, dur, type, gain, delay = 0) {
+      const t = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(gain, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.05);
+    }
+
+    function arp(notes, step) {
+      notes.forEach((f, i) => tone(f, step * 1.6, 'sine', 0.04, i * step));
+    }
+
+    function shot() {
+      const t = ctx.currentTime;
+      const len = 0.25;
+      const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * len), ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2400, t);
+      filter.frequency.exponentialRampToValueAtTime(300, t + len);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.18, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      src.connect(filter).connect(g).connect(ctx.destination);
+      src.start(t);
+      tone(90, 0.3, 'sine', 0.1, 0.01);
+    }
+
+    function startDrone() {
+      if (droneOsc || !ctx) return;
+      const t = ctx.currentTime;
+      droneGain = ctx.createGain();
+      droneGain.gain.setValueAtTime(0.0001, t);
+      droneGain.gain.linearRampToValueAtTime(0.018, t + 1.2);
+      droneGain.connect(ctx.destination);
+      droneOsc = [55, 82.5].map((freq) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        osc.connect(droneGain);
+        osc.start(t);
+        return osc;
+      });
+    }
+
+    function stopDrone() {
+      if (!droneOsc || !ctx) return;
+      try {
+        const t = ctx.currentTime;
+        droneGain.gain.cancelScheduledValues(t);
+        droneGain.gain.setValueAtTime(droneGain.gain.value || 0.0001, t);
+        droneGain.gain.linearRampToValueAtTime(0.0001, t + 0.8);
+        droneOsc.forEach((o) => o.stop(t + 0.9));
+      } catch (err) {
+        /* ignore */
+      }
+      droneOsc = null;
+      droneGain = null;
+    }
+
+    return api;
+  })();
 
   UI.init = function (h) {
     handlers = h || {};
@@ -25,8 +132,10 @@
     fillHowTo();
     el('btn-start').addEventListener('click', () => {
       UI.sound.init();
-      UI.sound.play('click');
       if (handlers.onStart) handlers.onStart();
+    });
+    document.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('button')) UI.sound.play('click');
     });
     el('btn-sound').addEventListener('click', () => UI.sound.toggle());
     el('btn-speed').addEventListener('click', () => {
@@ -56,6 +165,8 @@
     const isNight = typeof phase === 'string' && phase.indexOf('night') === 0;
     el('phase-day').textContent = isNight ? `第 ${day} 夜` : `第 ${day} 天 · 议事`;
     if (aliveCount != null) el('alive-count').textContent = `存活 ${aliveCount} / 9`;
+    document.body.classList.toggle('is-night', isNight);
+    document.body.classList.toggle('is-day', !isNight);
   };
 
   UI.setStageText = function (text) {
