@@ -729,3 +729,162 @@ button {
 }
 
 #seat-ring.spectating .seat:not(.dead) .avatar { border-color: rgba(207, 216, 232, 0.35); }
+
+/* ============================================================
+   夜晚/黎明过场（Task 12）
+   ============================================================ */
+
+.night-veil,
+.dawn-veil {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  animation: veilIn 0.7s ease both;
+}
+@keyframes veilIn {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.veil-rune {
+  font-size: 86px;
+  color: var(--gold);
+  text-shadow: 0 0 50px rgba(201, 163, 74, 0.6);
+  animation: moonBreathe 5s ease-in-out infinite;
+}
+.veil-title {
+  font-family: var(--font-title);
+  font-size: clamp(34px, 5vw, 58px);
+  letter-spacing: 0.3em;
+  color: var(--gold-bright);
+  text-shadow: 0 0 40px rgba(201, 163, 74, 0.4);
+}
+.veil-sub {
+  color: var(--silver-dim);
+  letter-spacing: 0.22em;
+  font-size: 14px;
+}
+.dawn-veil .veil-title { color: #e8d9b0; }
+
+.dawn-deaths { display: flex; gap: 18px; margin-top: 18px; flex-wrap: wrap; justify-content: center; }
+.death-card {
+  position: relative;
+  width: 130px;
+  padding: 18px 10px 14px;
+  border-radius: 14px;
+  background: linear-gradient(170deg, rgba(24, 33, 52, 0.95), rgba(9, 13, 22, 0.95));
+  border: 1px solid rgba(179, 58, 74, 0.4);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.5);
+  animation: deathIn 0.8s ease both;
+}
+@keyframes deathIn {
+  from { opacity: 0; transform: translateY(16px) scale(0.94); filter: grayscale(1); }
+  to { opacity: 1; transform: translateY(0) scale(1); filter: grayscale(0.3); }
+}
+.death-avatar {
+  width: 62px;
+  height: 62px;
+  margin: 0 auto 10px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-title);
+  font-size: 28px;
+  color: var(--silver-dim);
+  background: radial-gradient(circle at 35% 28%, #2b2f3f, #0d1018 75%);
+  border: 1px solid rgba(179, 58, 74, 0.45);
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.7);
+  filter: grayscale(0.6);
+}
+.death-name { font-size: 13px; color: var(--silver-dim); }
+.death-card .role-badge {
+  position: static;
+  display: inline-block;
+  margin-top: 8px;
+  transform: rotate(-3deg);
+}
+.dawn-peace {
+  margin-top: 22px;
+  font-family: var(--font-title);
+  font-size: 22px;
+  color: var(--silver);
+  letter-spacing: 0.16em;
+}
+.dawn-hint { margin-top: 26px; font-size: 12px; color: var(--silver-dim); opacity: 0.7; letter-spacing: 0.18em; }
+
+/* ============================================================
+   行动面板（Task 12）
+   ============================================================ */
+
+.action-card {
+  width: 100%;
+  max-width: 760px;
+  padding: 16px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: panelRise 0.35s ease both;
+}
+@keyframes panelRise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.action-title {
+  font-family: var(--font-title);
+  font-size: 20px;
+  letter-spacing: 0.22em;
+  color: var(--gold);
+}
+.action-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--silver-dim);
+  line-height: 1.7;
+}
+.action-hint b { color: var(--silver); }
+.action-buttons {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+/* ============================================================
+   查验结果卡（Task 12）
+   ============================================================ */
+
+.seer-result {
+  width: min(88vw, 380px);
+  padding: 34px 28px;
+  border-radius: 18px;
+  text-align: center;
+  background: linear-gradient(170deg, #16233c, #0b1220 85%);
+  border: 1px solid rgba(201, 163, 74, 0.45);
+  box-shadow: var(--shadow-deep);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  animation: bannerIn 0.5s ease both;
+}
+.seer-target {
+  font-family: var(--font-title);
+  font-size: 26px;
+  letter-spacing: 0.12em;
+  color: var(--silver);
+}
+.seer-verdict {
+  font-family: var(--font-title);
+  font-size: 64px;
+  letter-spacing: 0.2em;
+  color: #9fd0a8;
+  text-shadow: 0 0 34px rgba(120, 200, 140, 0.35);
+}
+.seer-result.is-wolf .seer-verdict {
+  color: #e78a95;
+  text-shadow: 0 0 34px rgba(179, 58, 74, 0.55);
+}
+.seer-note { font-size: 12px; color: var(--silver-dim); margin: 2px 0 8px; }

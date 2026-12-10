@@ -311,6 +311,283 @@
     if (ring) ring.classList.add('spectating');
   };
 
+  /* ================= 节奏与选人工具（Task 12） ================= */
+
+  UI._speed = 1;
+  UI.setSpeed = function (n) {
+    UI._speed = Math.max(0.5, n);
+  };
+
+  function prefersReduced() {
+    return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  UI.delay = function (ms) {
+    const scaled = prefersReduced() ? Math.min(ms, 120) : Math.round(ms / UI._speed);
+    return new Promise((resolve) => setTimeout(resolve, scaled));
+  };
+
+  function overlayWait(ms) {
+    const scaled = prefersReduced() ? Math.min(ms, 260) : Math.max(200, Math.round(ms / UI._speed));
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        closeOverlay();
+        resolve();
+      };
+      setTimeout(finish, scaled);
+      el('overlay').addEventListener('click', finish, { once: true });
+    });
+  }
+
+  function clearInteractiveSeats() {
+    document.querySelectorAll('#seat-ring .seat').forEach((s) => {
+      s.classList.remove('targetable', 'picked', 'suggested');
+      s.onclick = null;
+    });
+  }
+
+  function markTargets(seats, onPick) {
+    seats.forEach((seat) => {
+      const seatEl = UI._seatEl(seat);
+      if (!seatEl) return;
+      seatEl.classList.add('targetable');
+      seatEl.onclick = () => onPick(seat);
+    });
+  }
+
+  function highlightPick(seats, picked) {
+    seats.forEach((s) => {
+      const seatEl = UI._seatEl(s);
+      if (seatEl) seatEl.classList.toggle('picked', s === picked);
+    });
+  }
+
+  /* ================= 夜晚与黎明过场（Task 12） ================= */
+
+  UI.playNightTransition = function (day) {
+    openOverlay(`
+      <div class="night-veil">
+        <div class="veil-rune">☾</div>
+        <div class="veil-title">第 ${day} 夜</div>
+        <div class="veil-sub">天黑请闭眼 · 村庄熄灭了最后一盏灯</div>
+      </div>`);
+    UI.sound.play('night');
+    return overlayWait(1300);
+  };
+
+  UI.playDawnTransition = function (deaths, view) {
+    const cards = (deaths || [])
+      .map((d) => {
+        const p = view.players[d.seat];
+        const role = p.revealedRole ? ROLE(p.revealedRole) : null;
+        return `<div class="death-card">
+          <div class="death-avatar">${p.name.slice(0, 1)}</div>
+          <div class="death-name">${d.seat + 1}号 · ${p.name}</div>
+          ${role ? `<div class="role-badge camp-${role.camp}">${role.name}</div>` : ''}
+        </div>`;
+      })
+      .join('');
+    const body =
+      deaths && deaths.length
+        ? `<div class="dawn-deaths">${cards}</div><div class="dawn-hint">点击任意处继续</div>`
+        : `<div class="dawn-peace">昨夜的村庄异常平静。</div><div class="dawn-hint">点击任意处继续</div>`;
+    openOverlay(`
+      <div class="dawn-veil">
+        <div class="veil-title">第 ${view.day} 天</div>
+        <div class="veil-sub">天亮了</div>
+        ${body}
+      </div>`);
+    UI.sound.play('dawn');
+    return overlayWait(deaths && deaths.length ? 2400 : 1600);
+  };
+
+  /* ================= 狼人行动面板（Task 12） ================= */
+
+  function suggestHint(view, seats) {
+    const alive = (seats || []).filter((s) => view.players[s] && view.players[s].alive);
+    if (!alive.length) return '点击一名头像选择今夜的目标。';
+    return `同伴的意向：${alive.map((s) => `${s + 1}号 ${view.players[s].name}`).join('、')}。点击头像选择你的猎杀目标。`;
+  }
+
+  UI.askWolfKill = function (view, suggestedSeats = []) {
+    const selfSeat = view.self.seat;
+    const mates = new Set(view.self.teammates || []);
+    const allowed = view.players
+      .filter((p) => p.alive && p.seat !== selfSeat && !mates.has(p.seat))
+      .map((p) => p.seat);
+    let picked = null;
+    const panel = el('action-panel');
+    panel.innerHTML = `
+      <div class="action-card panel">
+        <div class="action-title">狼人行动</div>
+        <p class="action-hint">${suggestHint(view, suggestedSeats)}</p>
+        <div class="action-buttons">
+          <button class="btn btn-gold" id="btn-wolf-confirm" disabled>选择目标</button>
+          <button class="btn" id="btn-wolf-none">空刀</button>
+        </div>
+      </div>`;
+    suggestedSeats
+      .filter((s) => allowed.includes(s))
+      .forEach((s) => {
+        const seatEl = UI._seatEl(s);
+        if (seatEl) seatEl.classList.add('suggested');
+      });
+    markTargets(allowed, (seat) => {
+      picked = seat;
+      highlightPick(allowed, seat);
+      const btn = el('btn-wolf-confirm');
+      btn.disabled = false;
+      btn.textContent = `猎杀 ${seat + 1} 号 ${view.players[seat].name}`;
+      UI.sound.play('click');
+    });
+    return new Promise((resolve) => {
+      const finish = (target) => {
+        clearInteractiveSeats();
+        panel.innerHTML = '';
+        resolve(target);
+      };
+      el('btn-wolf-confirm').addEventListener('click', () => {
+        if (picked !== null) finish(picked);
+      });
+      el('btn-wolf-none').addEventListener('click', () => finish(null));
+    });
+  };
+
+  /* ================= 女巫行动面板（Task 12） ================= */
+
+  function askPoisonTarget(view) {
+    const allowed = view.players.filter((p) => p.alive).map((p) => p.seat);
+    let picked = null;
+    const panel = el('action-panel');
+    panel.innerHTML = `
+      <div class="action-card panel">
+        <div class="action-title">选择毒杀目标</div>
+        <p class="action-hint">点击一名玩家，确认后毒药立即生效。</p>
+        <div class="action-buttons">
+          <button class="btn btn-gold" id="btn-poison-confirm" disabled>选择目标</button>
+          <button class="btn" id="btn-poison-cancel">取消</button>
+        </div>
+      </div>`;
+    markTargets(allowed, (seat) => {
+      picked = seat;
+      highlightPick(allowed, seat);
+      const btn = el('btn-poison-confirm');
+      btn.disabled = false;
+      btn.textContent = `毒杀 ${seat + 1} 号 ${view.players[seat].name}`;
+      UI.sound.play('click');
+    });
+    return new Promise((resolve) => {
+      const finish = (t) => {
+        clearInteractiveSeats();
+        panel.innerHTML = '';
+        resolve(t);
+      };
+      el('btn-poison-confirm').addEventListener('click', () => {
+        if (picked !== null) finish(picked);
+      });
+      el('btn-poison-cancel').addEventListener('click', () => finish(null));
+    });
+  }
+
+  UI.askWitchAction = function (view) {
+    const witch = view.self.witch;
+    const victim = witch ? witch.seenVictim : null;
+    const victimText =
+      victim != null
+        ? `今夜被袭击的是 <b>${victim + 1} 号 ${view.players[victim].name}</b>。`
+        : '今夜无人被袭击。';
+    const panel = el('action-panel');
+    panel.innerHTML = `
+      <div class="action-card panel">
+        <div class="action-title">女巫行动</div>
+        <p class="action-hint">${victimText}解药：${witch && witch.antidoteLeft ? '可用' : '已用完'} · 毒药：${witch && witch.poisonLeft ? '可用' : '已用完'}</p>
+        <div class="action-buttons">
+          <button class="btn btn-gold" id="btn-witch-save" ${!witch || !witch.antidoteLeft || victim == null ? 'disabled' : ''}>使用解药</button>
+          <button class="btn" id="btn-witch-poison" ${!witch || !witch.poisonLeft ? 'disabled' : ''}>使用毒药</button>
+          <button class="btn" id="btn-witch-none">不使用</button>
+        </div>
+      </div>`;
+    return new Promise((resolve) => {
+      const finish = (payload) => {
+        clearInteractiveSeats();
+        panel.innerHTML = '';
+        resolve(payload);
+      };
+      el('btn-witch-save').addEventListener('click', () => finish({ action: 'save', poisonTarget: null }));
+      el('btn-witch-none').addEventListener('click', () => finish({ action: 'none', poisonTarget: null }));
+      el('btn-witch-poison').addEventListener('click', () => {
+        askPoisonTarget(view).then((target) => {
+          if (target === null) finish({ action: 'none', poisonTarget: null });
+          else finish({ action: 'poison', poisonTarget: target });
+        });
+      });
+    });
+  };
+
+  /* ================= 预言家行动面板（Task 12） ================= */
+
+  UI.askSeerCheck = function (view) {
+    const selfSeat = view.self.seat;
+    const checked = new Set((view.self.seerChecks || []).map((c) => c.target));
+    const allowed = view.players
+      .filter((p) => p.alive && p.seat !== selfSeat && !checked.has(p.seat))
+      .map((p) => p.seat);
+    let picked = null;
+    const panel = el('action-panel');
+    panel.innerHTML = `
+      <div class="action-card panel">
+        <div class="action-title">预言家查验</div>
+        <p class="action-hint">选择一名玩家查验身份。已查验过的玩家不会再次出现。</p>
+        <div class="action-buttons">
+          <button class="btn btn-gold" id="btn-seer-confirm" disabled>选择目标</button>
+          <button class="btn" id="btn-seer-skip">今夜不查验</button>
+        </div>
+      </div>`;
+    markTargets(allowed, (seat) => {
+      picked = seat;
+      highlightPick(allowed, seat);
+      const btn = el('btn-seer-confirm');
+      btn.disabled = false;
+      btn.textContent = `查验 ${seat + 1} 号 ${view.players[seat].name}`;
+      UI.sound.play('click');
+    });
+    return new Promise((resolve) => {
+      const finish = (t) => {
+        clearInteractiveSeats();
+        panel.innerHTML = '';
+        resolve(t);
+      };
+      el('btn-seer-confirm').addEventListener('click', () => {
+        if (picked !== null) finish(picked);
+      });
+      el('btn-seer-skip').addEventListener('click', () => finish(null));
+    });
+  };
+
+  UI.showSeerResult = function (targetSeat, isWolf) {
+    const name = lastView && lastView.players[targetSeat] ? lastView.players[targetSeat].name : '';
+    openOverlay(`
+      <div class="seer-result ${isWolf ? 'is-wolf' : 'is-good'}">
+        <div class="role-kicker">查验结果 · 仅你可见</div>
+        <div class="seer-target">${targetSeat + 1}号 · ${name}</div>
+        <div class="seer-verdict">${isWolf ? '狼人' : '好人'}</div>
+        <p class="seer-note">记住这个信息，明天它会成为你的武器。</p>
+        <button class="btn btn-gold" id="btn-seer-result-close">记下了</button>
+      </div>`);
+    UI.sound.play('flip');
+    return new Promise((resolve) => {
+      el('overlay-card')
+        .querySelector('#btn-seer-result-close')
+        .addEventListener('click', () => {
+          closeOverlay();
+          resolve();
+        });
+    });
+  };
+
   UI._setLastView = (v) => { lastView = v; };
   UI._getLastView = () => lastView;
 })(typeof window !== 'undefined' ? window : globalThis);
