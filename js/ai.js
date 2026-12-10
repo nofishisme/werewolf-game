@@ -180,11 +180,248 @@
     return best;
   }
 
+  function pick(pool, rng) {
+    return pool[Math.floor(rng() * pool.length)];
+  }
+
+  function fill(tpl, vars) {
+    return tpl.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? vars[k] : ''));
+  }
+
+  function buildVars(view, targetSeat, extra) {
+    const target = targetSeat != null ? view.players[targetSeat] : null;
+    const self = view.players[view.self.seat];
+    return Object.assign(
+      {
+        name: target ? target.name : '大家',
+        seat: target ? String(target.seat + 1) : '?',
+        self: self ? self.name : '我',
+        role: '',
+        day: String(view.day),
+        quote: '',
+      },
+      extra || {}
+    );
+  }
+
+  function composeFromKey(view, key, targetSeat, rng) {
+    const pools = WW.DATA.SPEECH;
+    const pool = pools[key] || pools.pass;
+    let text = fill(pick(pool, rng), buildVars(view, targetSeat));
+    const pers = WW.DATA.PERSONALITIES[view.self.personality];
+    if (pers && rng() < 0.15) text += ' ' + pick(pers.flavors, rng);
+    const lastOther = [...view.memory.speeches]
+      .reverse()
+      .find((sp) => sp.seat !== view.self.seat && sp.note);
+    if (lastOther && rng() < 0.15) {
+      text +=
+        ' ' +
+        fill(
+          pick(pools.quotePlayer, rng),
+          buildVars(view, lastOther.seat, { quote: String(lastOther.note).slice(0, 50) })
+        );
+    }
+    return text;
+  }
+
+  function keyForIntent(intent, view) {
+    if (intent.claim && intent.claim.role === 'seer') {
+      return intent.claim.checkResult === 'wolf' ? 'seerClaimWolf' : 'seerClaimGood';
+    }
+    if (intent.claim) {
+      if (intent.claim.role === 'witch') return 'witchClaim';
+      if (intent.claim.role === 'hunter') return 'hunterClaim';
+      return 'villagerClaim';
+    }
+    if (intent.accusation) {
+      return intent.accusation.strength === 'strong' ? 'accuseStrong' : 'accuseWeak';
+    }
+    if (intent.stance) return intent.stance.kind === 'support' ? 'support' : 'oppose';
+    return view.day === 1 ? 'idle' : 'pass';
+  }
+
+  function renderSpeech(view, intent, rng = Math.random) {
+    const key = keyForIntent(intent, view);
+    const target =
+      intent.claim && intent.claim.checkTarget != null
+        ? intent.claim.checkTarget
+        : intent.accusation
+          ? intent.accusation.target
+          : intent.stance
+            ? intent.stance.target
+            : null;
+    return composeFromKey(view, key, target, rng);
+  }
+
+  function emptyIntent() {
+    return { claim: null, accusation: null, stance: null, note: '', text: '' };
+  }
+
+  function ownSeerClaimed(view) {
+    return view.memory.speeches.some(
+      (sp) => sp.seat === view.self.seat && sp.claim && sp.claim.role === 'seer'
+    );
+  }
+
+  function decideSpeech(view, rng = Math.random) {
+    const self = view.self;
+    const intent = emptyIntent();
+
+    if (self.role === 'seer') {
+      const checks = self.seerChecks || [];
+      const wolfChecks = checks.filter((c) => c.isWolf);
+      const latestWolf = wolfChecks[wolfChecks.length - 1];
+      const latest = checks[checks.length - 1];
+      const others = seerClaimSeats(view).filter((s) => s !== self.seat);
+      if (!ownSeerClaimed(view) && latestWolf) {
+        intent.claim = { role: 'seer', checkTarget: latestWolf.target, checkResult: 'wolf' };
+        intent.text = composeFromKey(view, 'seerClaimWolf', latestWolf.target, rng);
+        return intent;
+      }
+      if (others.length && latest) {
+        intent.claim = {
+          role: 'seer',
+          checkTarget: latest.target,
+          checkResult: latest.isWolf ? 'wolf' : 'good',
+        };
+        intent.text = composeFromKey(view, 'seerCounter', others[0], rng);
+        return intent;
+      }
+    }
+
+    if (
+      self.role === 'wolf' &&
+      !ownSeerClaimed(view) &&
+      seerClaimSeats(view).length === 0 &&
+      view.day <= 2 &&
+      rng() < 0.4
+    ) {
+      const teammates = self.teammates || [];
+      const goodTargets = view.players.filter(
+        (p) => p.alive && p.seat !== self.seat && !teammates.includes(p.seat)
+      );
+      if (rng() < 0.5 && goodTargets.length) {
+        const t = pick(goodTargets, rng).seat;
+        intent.claim = { role: 'seer', checkTarget: t, checkResult: 'wolf' };
+        intent.text = composeFromKey(view, 'seerClaimWolf', t, rng);
+        return intent;
+      }
+      if (teammates.length) {
+        const t = teammates[Math.floor(rng() * teammates.length)];
+        intent.claim = { role: 'seer', checkTarget: t, checkResult: 'good' };
+        intent.text = composeFromKey(view, 'seerClaimGood', t, rng);
+        return intent;
+      }
+    }
+
+    const accusedToday = view.memory.speeches
+      .filter((sp) => sp.day === view.day && sp.accusation && sp.accusation.target === self.seat)
+      .map((sp) => sp.seat);
+    if (accusedToday.length) {
+      if (self.role === 'witch' && self.witch && rng() < 0.5) {
+        intent.claim = { role: 'witch', checkTarget: null, checkResult: null };
+        intent.text = composeFromKey(view, 'witchClaim', null, rng);
+        return intent;
+      }
+      if (self.role === 'hunter' && rng() < 0.6) {
+        intent.claim = { role: 'hunter', checkTarget: null, checkResult: null };
+        intent.text = composeFromKey(view, 'hunterClaim', null, rng);
+        return intent;
+      }
+      if (self.role === 'seer') {
+        intent.text = composeFromKey(view, 'seerDefend', accusedToday[0], rng);
+        return intent;
+      }
+      const key = self.role === 'wolf' ? 'wolfDeflect' : 'defend';
+      intent.text = composeFromKey(view, key, accusedToday[0], rng);
+      return intent;
+    }
+
+    const claimants = seerClaimSeats(view);
+    if (claimants.length && self.role !== 'seer') {
+      const believed = claimants[0];
+      const rival = claimants.find((s) => s !== believed);
+      const supportSelf = believed === self.seat;
+      const target = supportSelf ? rival : believed;
+      if (target !== undefined && rng() < 0.7) {
+        const kind = supportSelf ? 'oppose' : 'support';
+        intent.stance = { target, kind };
+        intent.text = composeFromKey(view, kind === 'support' ? 'support' : 'oppose', target, rng);
+        return intent;
+      }
+    }
+
+    const pers = personalityOf(view);
+    if (rng() < pers.accuseChance) {
+      const susp = computeSuspicion(view, rng);
+      const excluded = new Set([self.seat, ...(self.role === 'wolf' ? self.teammates || [] : [])]);
+      let target = null;
+      let best = -1;
+      view.players.forEach((p) => {
+        if (!p.alive || excluded.has(p.seat)) return;
+        const s = susp[p.seat] ?? 0;
+        if (s > best) {
+          best = s;
+          target = p.seat;
+        }
+      });
+      if (target !== null) {
+        const strong = rng() < pers.strongBias;
+        intent.accusation = { target, strength: strong ? 'strong' : 'weak' };
+        const key =
+          strong && self.role === 'villager' && rng() < 0.25
+            ? 'votePush'
+            : strong
+              ? 'accuseStrong'
+              : 'accuseWeak';
+        intent.text = composeFromKey(view, key, target, rng);
+        return intent;
+      }
+    }
+
+    intent.text = composeFromKey(view, view.day === 1 ? 'idle' : 'pass', null, rng);
+    return intent;
+  }
+
+  function decideLastWords(view, rng = Math.random) {
+    const self = view.self;
+    const intent = emptyIntent();
+    const checks = self.seerChecks || [];
+    const wolfChecks = checks.filter((c) => c.isWolf);
+    if (self.role === 'seer' && !ownSeerClaimed(view) && wolfChecks.length) {
+      const c = wolfChecks[wolfChecks.length - 1];
+      intent.claim = { role: 'seer', checkTarget: c.target, checkResult: 'wolf' };
+      intent.text = composeFromKey(view, 'lastWordsSeer', c.target, rng);
+      return intent;
+    }
+
+    const susp = computeSuspicion(view, rng);
+    let target = null;
+    let best = -1;
+    view.players.forEach((p) => {
+      if (!p.alive || p.seat === self.seat) return;
+      const s = susp[p.seat] ?? 0;
+      if (s > best) {
+        best = s;
+        target = p.seat;
+      }
+    });
+    if (target !== null && self.role !== 'hunter') {
+      intent.accusation = { target, strength: 'strong' };
+    }
+    const key = self.role === 'hunter' ? 'lastWordsHunter' : 'lastWordsGeneric';
+    intent.text = composeFromKey(view, key, target, rng);
+    return intent;
+  }
+
   WW.AI = {
     computeSuspicion,
     decideWolfKill,
     decideWitchAction,
     decideSeerCheck,
     decideHunterShot,
+    renderSpeech,
+    decideSpeech,
+    decideLastWords,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
