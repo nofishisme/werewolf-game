@@ -815,6 +815,255 @@
     return parts.length ? `${parts.join('，')}。` : '（过）';
   };
 
+  /* ================= 投票与结算（Task 14） ================= */
+
+  UI.askVote = function (view) {
+    const selfSeat = view.self.seat;
+    const allowed = view.players.filter((p) => p.alive && p.seat !== selfSeat).map((p) => p.seat);
+    let picked = null;
+    const panel = el('action-panel');
+    panel.innerHTML = `
+      <div class="action-card panel">
+        <div class="action-title">投票放逐</div>
+        <p class="action-hint">选择你要放逐的玩家，或选择弃票。平票时无人出局。</p>
+        <div class="action-buttons">
+          <button class="btn btn-gold" id="btn-vote-confirm" disabled>选择目标</button>
+          <button class="btn" id="btn-vote-abstain">弃票</button>
+        </div>
+      </div>`;
+    markTargets(allowed, (seat) => {
+      picked = seat;
+      highlightPick(allowed, seat);
+      const btn = el('btn-vote-confirm');
+      btn.disabled = false;
+      btn.textContent = `投给 ${seat + 1} 号 ${view.players[seat].name}`;
+      UI.sound.play('click');
+    });
+    return new Promise((resolve) => {
+      const finish = (t) => {
+        clearInteractiveSeats();
+        panel.innerHTML = '';
+        resolve(t);
+      };
+      el('btn-vote-confirm').addEventListener('click', () => {
+        if (picked !== null) finish(picked);
+      });
+      el('btn-vote-abstain').addEventListener('click', () => finish(null));
+    });
+  };
+
+  function addVoteFlake(seat, from) {
+    const seatEl = UI._seatEl(seat);
+    if (!seatEl) return;
+    const flake = document.createElement('span');
+    flake.className = 'vote-flake';
+    flake.textContent = `${from + 1}号`;
+    seatEl.appendChild(flake);
+    setTimeout(() => flake.remove(), 1200);
+  }
+
+  UI.showVoteRound = function (votes) {
+    openOverlay(`
+      <div class="vote-board">
+        <div class="action-title">投票进行中</div>
+        <div class="vote-lines" id="vote-lines"></div>
+        <div class="dawn-hint">点击任意处跳过</div>
+      </div>`);
+    const names = (lastView && lastView.players) || [];
+    const lines = el('overlay-card').querySelector('#vote-lines');
+    return new Promise((resolve) => {
+      let i = 0;
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        closeOverlay();
+        resolve();
+      };
+      const next = () => {
+        if (done) return;
+        if (i >= votes.length) {
+          setTimeout(finish, 500);
+          return;
+        }
+        const v = votes[i++];
+        const fromName = (names[v.from] || {}).name || '';
+        const toName = v.to == null ? '' : (names[v.to] || {}).name || '';
+        const line = document.createElement('div');
+        line.className = 'vote-line';
+        line.innerHTML = `<span class="vote-from">${v.from + 1}号 ${fromName}</span><span class="vote-arrow">→</span>${
+          v.to == null
+            ? '<span class="vote-abstain">弃票</span>'
+            : `<span class="vote-to">${v.to + 1}号 ${toName}</span>`
+        }`;
+        lines.appendChild(line);
+        if (v.to != null) addVoteFlake(v.to, v.from);
+        UI.sound.play('vote');
+        setTimeout(next, Math.max(80, Math.round(250 / UI._speed)));
+      };
+      el('overlay').addEventListener('click', finish, { once: true });
+      setTimeout(next, 250);
+    });
+  };
+
+  UI.showVoteResult = function (tally, exiledSeat) {
+    const names = (lastView && lastView.players) || [];
+    const lines =
+      tally && tally.length
+        ? tally
+            .map(
+              (t) =>
+                `<div class="tally-line"><span class="tally-seat">${t.seat + 1}号 ${(names[t.seat] || {}).name || ''}</span><span class="tally-count">${t.count} 票</span><span class="tally-voters">${t.voters.map((v) => v + 1 + '号').join('、')}</span></div>`
+            )
+            .join('')
+        : '<div class="tally-empty">本轮没有有效投票。</div>';
+    const verdict =
+      exiledSeat == null
+        ? '平票或无人投票，本轮无人出局。'
+        : `${exiledSeat + 1}号 ${(names[exiledSeat] || {}).name || ''} 被放逐。`;
+    openOverlay(`
+      <div class="tally-panel">
+        <div class="action-title">投票结果</div>
+        <div class="tally-lines">${lines}</div>
+        <p class="tally-verdict">${verdict}</p>
+        <button class="btn btn-gold" id="btn-tally-close">继续</button>
+      </div>`);
+    return new Promise((resolve) => {
+      el('btn-tally-close').addEventListener('click', () => {
+        closeOverlay();
+        resolve();
+      });
+    });
+  };
+
+  UI.showExile = function (seat, role) {
+    const names = (lastView && lastView.players) || [];
+    const name = (names[seat] || {}).name || '';
+    const roleInfo = ROLE(role);
+    const seatEl = UI._seatEl(seat);
+    if (seatEl) {
+      seatEl.classList.add('dead');
+      seatEl.querySelectorAll('.role-badge').forEach((b) => b.remove());
+      const badge = document.createElement('div');
+      badge.className = `role-badge camp-${roleInfo.camp} revealed`;
+      badge.textContent = roleInfo.name;
+      seatEl.appendChild(badge);
+    }
+    openOverlay(`
+      <div class="exile-card">
+        <div class="role-kicker">放逐</div>
+        <div class="exile-name">${seat + 1}号 · ${name}</div>
+        <div class="exile-role camp-${roleInfo.camp}">${roleInfo.name}</div>
+        <div class="dawn-hint">点击任意处继续</div>
+      </div>`);
+    UI.sound.play('death');
+    return overlayWait(1700);
+  };
+
+  UI.askHunterShot = function (view) {
+    const selfSeat = view.self.seat;
+    const allowed = view.players.filter((p) => p.alive && p.seat !== selfSeat).map((p) => p.seat);
+    let picked = null;
+    const panel = el('action-panel');
+    panel.innerHTML = `
+      <div class="action-card panel">
+        <div class="action-title">猎人开枪</div>
+        <p class="action-hint">你的枪里还有最后一颗子弹。选择一名玩家带走，或选择不开枪。</p>
+        <div class="action-buttons">
+          <button class="btn btn-gold" id="btn-shot-confirm" disabled>选择目标</button>
+          <button class="btn" id="btn-shot-none">不开枪</button>
+        </div>
+      </div>`;
+    markTargets(allowed, (seat) => {
+      picked = seat;
+      highlightPick(allowed, seat);
+      const btn = el('btn-shot-confirm');
+      btn.disabled = false;
+      btn.textContent = `开枪带走 ${seat + 1} 号 ${view.players[seat].name}`;
+      UI.sound.play('click');
+    });
+    return new Promise((resolve) => {
+      const finish = (t) => {
+        clearInteractiveSeats();
+        panel.innerHTML = '';
+        resolve(t);
+      };
+      el('btn-shot-confirm').addEventListener('click', () => {
+        if (picked !== null) finish(picked);
+      });
+      el('btn-shot-none').addEventListener('click', () => finish(null));
+    });
+  };
+
+  UI.showHunterShot = function (shooterSeat, targetSeat) {
+    const names = (lastView && lastView.players) || [];
+    if (targetSeat == null) {
+      openOverlay(`
+        <div class="shot-card">
+          <div class="shot-title">枪声未响</div>
+          <div class="veil-sub">猎人放下了枪。</div>
+        </div>`);
+      return overlayWait(1400);
+    }
+    const seatEl = UI._seatEl(targetSeat);
+    if (seatEl) {
+      seatEl.classList.add('dead', 'shot-hit');
+      setTimeout(() => seatEl.classList.remove('shot-hit'), 900);
+    }
+    openOverlay(`
+      <div class="shot-card">
+        <div class="shot-bang">砰！</div>
+        <div class="veil-sub">${targetSeat + 1}号 ${(names[targetSeat] || {}).name || ''} 被猎人带走。</div>
+      </div>`);
+    el('overlay').classList.add('shot-flash');
+    setTimeout(() => el('overlay').classList.remove('shot-flash'), 700);
+    UI.sound.play('shot');
+    return overlayWait(1700);
+  };
+
+  UI.showPlayerDeath = function (seat) {
+    openOverlay(`
+      <div class="player-death">
+        <div class="role-kicker">你已出局</div>
+        <div class="pd-title">尘归尘，土归土</div>
+        <p class="pd-text">你的身份已经揭晓。接下来，你将以旁观者的身份见证这局游戏的结局。</p>
+        <button class="btn btn-gold" id="btn-spectate">进入观战</button>
+      </div>`);
+    return new Promise((resolve) => {
+      el('btn-spectate').addEventListener('click', () => {
+        closeOverlay();
+        resolve();
+      });
+    });
+  };
+
+  UI.showGameOver = function ({ winner, reason, players }) {
+    const title = winner === 'good' ? '晨光驱散了狼影' : '血月高悬，村庄陷落';
+    const roles = (players || [])
+      .map((p) => {
+        const role = ROLE(p.role);
+        return `<div class="role-tile ${p.alive ? '' : 'dead'} camp-${role.camp}">
+        <div class="tile-avatar">${(p.name || '?').slice(0, 1)}</div>
+        <div class="tile-name">${p.seat + 1}号 · ${p.name}</div>
+        <div class="role-badge camp-${role.camp}">${role.name}</div>
+      </div>`;
+      })
+      .join('');
+    UI.showScreen('gameover');
+    el('topbar').classList.add('hidden');
+    const screen = el('gameover-screen');
+    screen.innerHTML = `
+      <div class="gameover-inner ${winner === 'good' ? 'win-good' : 'win-wolves'}">
+        <h1 class="gameover-title">${title}</h1>
+        <p class="gameover-reason">${reason || ''}</p>
+        <div class="role-grid">${roles}</div>
+        <button class="btn btn-gold btn-large" id="btn-restart">再来一局</button>
+      </div>`;
+    el('btn-restart').addEventListener('click', () => location.reload());
+    UI.sound.play(winner === 'good' ? 'win' : 'lose');
+    return Promise.resolve();
+  };
+
   UI._setLastView = (v) => { lastView = v; };
   UI._getLastView = () => lastView;
 })(typeof window !== 'undefined' ? window : globalThis);
