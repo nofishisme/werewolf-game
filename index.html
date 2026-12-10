@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>月蚀狼人杀</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="sky">
+    <div id="stars"></div>
+    <div id="moon"></div>
+    <div class="fog f1"></div>
+    <div class="fog f2"></div>
+  </div>
+
+  <header id="topbar" class="hidden">
+    <div class="topbar-left">
+      <span id="phase-day">第 1 夜</span>
+      <span id="alive-count" class="muted"></span>
+    </div>
+    <div class="topbar-right">
+      <button id="btn-identity" class="btn-icon">身份</button>
+      <button id="btn-log" class="btn-icon">羊皮卷</button>
+      <button id="btn-sound" class="btn-icon">音效</button>
+      <button id="btn-speed" class="btn-icon hidden">加速 ×1</button>
+      <button id="btn-skip" class="btn-icon hidden">直接看结局</button>
+    </div>
+  </header>
+
+  <section id="menu-screen" class="screen active">
+    <div class="menu-inner">
+      <h1 class="game-title">月蚀狼人杀</h1>
+      <p class="game-subtitle">九个灵魂，一轮血月。找出他们，或者被他们找到。</p>
+      <button id="btn-start" class="btn btn-gold btn-large">开始游戏</button>
+      <details id="how-to-play" class="panel howto">
+        <summary>玩法说明</summary>
+        <div id="howto-body"></div>
+      </details>
+      <p class="menu-hint">支持触屏与鼠标 · 无需联网 · 所有声音可静音</p>
+    </div>
+  </section>
+
+  <section id="game-screen" class="screen">
+    <div id="table-wrap">
+      <div id="seat-ring"></div>
+      <div id="table-center">
+        <div id="stage-text"></div>
+      </div>
+    </div>
+    <aside id="scroll-panel" class="parchment hidden">
+      <h3 class="scroll-title">羊皮卷</h3>
+      <div id="log-list"></div>
+    </aside>
+    <div id="action-panel"></div>
+  </section>
+
+  <div id="overlay" class="hidden">
+    <div id="overlay-card"></div>
+  </div>
+
+  <section id="gameover-screen" class="screen"></section>
+
+  <script src="js/data.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
