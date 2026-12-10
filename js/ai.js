@@ -414,6 +414,57 @@
     return intent;
   }
 
+  function decideVote(view, rng = Math.random) {
+    const self = view.self;
+    if (self.role === 'wolf') {
+      if (rng() < 0.02) return null;
+      const excluded = new Set([self.seat, ...(self.teammates || [])]);
+      const candidates = view.players.filter((p) => p.alive && !excluded.has(p.seat));
+      if (!candidates.length) return null;
+      const claimedRoles = {};
+      view.memory.speeches.forEach((sp) => {
+        if (sp.claim && !excluded.has(sp.seat) && !(sp.seat in claimedRoles)) {
+          claimedRoles[sp.seat] = sp.claim.role;
+        }
+      });
+      const accusedToday = {};
+      view.memory.speeches.forEach((sp) => {
+        if (sp.day !== view.day || !sp.accusation) return;
+        const t = sp.accusation.target;
+        accusedToday[t] = (accusedToday[t] || 0) + 1;
+      });
+      let best = null;
+      let bestScore = -Infinity;
+      candidates.forEach((c) => {
+        let s = rng() * 5;
+        const role = claimedRoles[c.seat];
+        if (role === 'seer') s += 40;
+        else if (role === 'witch') s += 20;
+        s += (accusedToday[c.seat] || 0) * 15;
+        if (s > bestScore) {
+          bestScore = s;
+          best = c.seat;
+        }
+      });
+      return best;
+    }
+
+    const pers = personalityOf(view);
+    if (rng() < pers.abstainChance) return null;
+    const susp = computeSuspicion(view, rng);
+    let best = null;
+    let bestScore = -Infinity;
+    view.players.forEach((p) => {
+      if (!p.alive || p.seat === self.seat) return;
+      const s = (susp[p.seat] ?? 0) + rng() * 0.001;
+      if (s > bestScore) {
+        bestScore = s;
+        best = p.seat;
+      }
+    });
+    return best;
+  }
+
   WW.AI = {
     computeSuspicion,
     decideWolfKill,
@@ -423,5 +474,6 @@
     renderSpeech,
     decideSpeech,
     decideLastWords,
+    decideVote,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
