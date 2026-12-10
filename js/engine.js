@@ -144,6 +144,153 @@
         memory: structuredClone(this.memory),
       };
     }
+
+    beginNight() {
+      if (this.getWinner()) throw new Error('游戏已结束');
+      if (!['setup', 'dawn', 'exile'].includes(this.phase)) {
+        throw new Error('阶段错误：现在不能进入夜晚');
+      }
+      this.day += 1;
+      this.night = {
+        wolfVotes: {},
+        wolfTarget: null,
+        savedSeat: null,
+        poisonTarget: null,
+        seerCheck: null,
+        usedPotion: false,
+      };
+      this.votes = {};
+      this.pendingLastWords = [];
+      this.phase = 'night_wolves';
+    }
+
+    recordWolfVote(seat, target) {
+      if (this.phase !== 'night_wolves') throw new Error('阶段错误：当前阶段不允许此操作');
+      const p = this.players[seat];
+      if (!p || !p.alive || p.role !== 'wolf') throw new Error('角色不允许此操作');
+      if (target !== null) {
+        const t = this.players[target];
+        if (!Number.isInteger(target) || !t || !t.alive || t.role === 'wolf') {
+          throw new Error('目标无效');
+        }
+      }
+      this.night.wolfVotes[seat] = target;
+    }
+
+    resolveWolfKill() {
+      if (this.phase !== 'night_wolves') throw new Error('阶段错误：当前阶段不允许此操作');
+      const wolves = this.players.filter((p) => p.alive && p.role === 'wolf');
+      if (wolves.some((p) => !(p.seat in this.night.wolfVotes))) {
+        throw new Error('阶段错误：仍有狼人未选择目标');
+      }
+      let target = null;
+      const humanWolf = wolves.find((p) => p.isHuman);
+      if (humanWolf) {
+        target = this.night.wolfVotes[humanWolf.seat];
+      } else {
+        const counts = {};
+        wolves.forEach((p) => {
+          const t = this.night.wolfVotes[p.seat];
+          if (t !== null) counts[t] = (counts[t] || 0) + 1;
+        });
+        const entries = Object.entries(counts).map(([s, c]) => [Number(s), c]);
+        if (entries.length) {
+          const max = Math.max(...entries.map(([, c]) => c));
+          const top = entries.filter(([, c]) => c === max).map(([s]) => s);
+          target = top[Math.floor(this.rng() * top.length)];
+        }
+      }
+      this.night.wolfTarget = target;
+      this.phase = 'night_witch';
+      return { target };
+    }
+
+    recordWitchAction({ action, poisonTarget = null } = {}) {
+      if (this.night && this.night.usedPotion) throw new Error('同一晚只能使用一瓶药');
+      if (this.phase !== 'night_witch') throw new Error('阶段错误：当前阶段不允许此操作');
+      const witch = this.players.find((p) => p.role === 'witch');
+      if (!witch || !witch.alive) throw new Error('女巫不在场');
+      if (action === 'save') {
+        if (!witch.antidoteLeft) throw new Error('解药已用完');
+        if (this.night.wolfTarget === null) throw new Error('目标无效：今夜无人被袭击');
+        witch.antidoteLeft = false;
+        this.night.savedSeat = this.night.wolfTarget;
+        this.night.usedPotion = true;
+      } else if (action === 'poison') {
+        if (!witch.poisonLeft) throw new Error('毒药已用完');
+        const t = this.players[poisonTarget];
+        if (!Number.isInteger(poisonTarget) || !t || !t.alive) throw new Error('目标无效');
+        witch.poisonLeft = false;
+        this.night.poisonTarget = poisonTarget;
+        this.night.usedPotion = true;
+      } else if (action !== 'none') {
+        throw new Error('目标无效');
+      }
+      this.phase = 'night_seer';
+    }
+
+    recordSeerCheck(target) {
+      if (this.phase !== 'night_seer') throw new Error('阶段错误：当前阶段不允许此操作');
+      const seer = this.players.find((p) => p.role === 'seer');
+      if (!seer || !seer.alive) throw new Error('角色不允许此操作');
+      if (!Number.isInteger(target) || target === seer.seat) throw new Error('目标无效');
+      const t = this.players[target];
+      if (!t || !t.alive) throw new Error('目标无效');
+      if (seer.seerChecks.some((c) => c.target === target)) throw new Error('该目标已查验过');
+      seer.seerChecks.push({ target, isWolf: t.role === 'wolf', day: this.day });
+      this.night.seerCheck = target;
+    }
+
+    resolveNight() {
+      if (!['night_witch', 'night_seer'].includes(this.phase)) {
+        throw new Error('阶段错误：当前阶段不允许此操作');
+      }
+      const deathMap = new Map();
+      const addCause = (seat, cause) => {
+        if (!deathMap.has(seat)) deathMap.set(seat, []);
+        deathMap.get(seat).push(cause);
+      };
+      if (this.night.wolfTarget !== null && this.night.savedSeat === null) {
+        addCause(this.night.wolfTarget, 'wolf');
+      }
+      if (this.night.poisonTarget !== null) addCause(this.night.poisonTarget, 'poison');
+
+      const deaths = [];
+      for (const [seat, causes] of deathMap) {
+        const p = this.players[seat];
+        p.alive = false;
+        p.deathDay = this.day;
+        p.deathCauses = causes.slice();
+        p.revealedRole = p.role;
+        this.memory.deaths.push({ seat, day: this.day, causes: causes.slice(), role: p.role });
+        deaths.push({ seat, causes: causes.slice() });
+      }
+
+      this.pendingLastWords = this.day === 1 ? deaths.map((d) => d.seat) : [];
+
+      const hunterDeath = deaths.find(
+        (d) => this.players[d.seat].role === 'hunter' && !d.causes.includes('poison')
+      );
+      this.pendingHunterShot = hunterDeath ? { seat: hunterDeath.seat, kind: 'night' } : null;
+      this.phase = this.pendingHunterShot ? 'hunter_shot' : 'dawn';
+
+      return {
+        deaths,
+        wolfTarget: this.night.wolfTarget,
+        savedSeat: this.night.savedSeat,
+        poisonTarget: this.night.poisonTarget,
+      };
+    }
+
+    getWinner() {
+      if (this.pendingHunterShot) return null;
+      const alive = this.players.filter((p) => p.alive);
+      if (alive.every((p) => p.role !== 'wolf')) return 'good';
+      const gods = alive.filter((p) => ['seer', 'witch', 'hunter'].includes(p.role)).length;
+      const villagers = alive.filter((p) => p.role === 'villager').length;
+      if (gods === 0 || villagers === 0) return 'wolves';
+      return null;
+    }
   }
 
   WW.GameEngine = GameEngine;
