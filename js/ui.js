@@ -588,6 +588,233 @@
     });
   };
 
+  /* ================= 发言气泡与结构化面板（Task 13） ================= */
+
+  UI.highlightSpeaker = function (seat) {
+    document.querySelectorAll('#seat-ring .seat.speaking').forEach((s) => s.classList.remove('speaking'));
+    const seatEl = UI._seatEl(seat);
+    if (!seatEl) return;
+    seatEl.classList.add('speaking');
+    const bubble = seatEl.querySelector('.bubble');
+    if (bubble) {
+      bubble.classList.remove('above', 'below', 'hidden', 'visible');
+      bubble.classList.add(seatEl.classList.contains('top') ? 'below' : 'above');
+    }
+  };
+
+  UI.clearSpeaker = function () {
+    document.querySelectorAll('#seat-ring .seat.speaking').forEach((s) => s.classList.remove('speaking'));
+  };
+
+  UI.showSpeech = function (seat, text, summary) {
+    return new Promise((resolve) => {
+      const seatEl = UI._seatEl(seat);
+      if (!seatEl) {
+        resolve();
+        return;
+      }
+      UI.highlightSpeaker(seat);
+      const bubble = seatEl.querySelector('.bubble');
+      bubble.innerHTML = '<span class="bubble-text"></span><span class="bubble-chips"></span>';
+      bubble.classList.remove('hidden');
+      requestAnimationFrame(() => bubble.classList.add('visible'));
+      const textEl = bubble.querySelector('.bubble-text');
+      const chipsEl = bubble.querySelector('.bubble-chips');
+      const chars = Array.from(text || '');
+      const reduced = prefersReduced();
+      const perChar = reduced ? 0 : Math.max(10, Math.round(38 / UI._speed));
+      let i = 0;
+      const timer = setInterval(() => {
+        i += reduced ? chars.length : 1;
+        textEl.textContent = chars.slice(0, Math.min(i, chars.length)).join('');
+        if (i >= chars.length) {
+          clearInterval(timer);
+          if (chipsEl && summary) chipsEl.innerHTML = chipsHtml(summary);
+          const hold = reduced ? 120 : Math.max(200, Math.round(900 / UI._speed));
+          setTimeout(() => {
+            bubble.classList.remove('visible');
+            setTimeout(() => {
+              bubble.classList.add('hidden');
+              bubble.innerHTML = '';
+            }, 260);
+            UI.clearSpeaker();
+            resolve();
+          }, hold);
+        }
+      }, perChar || 16);
+    });
+  };
+
+  function privateHint(view) {
+    const self = view.self;
+    if (self.role === 'seer' && self.seerChecks.length) {
+      const list = self.seerChecks.map((c) => `${c.target + 1}号${c.isWolf ? '狼' : '好'}`).join('、');
+      return `你的验人：${list}`;
+    }
+    if (self.role === 'wolf') {
+      const names = self.teammates.map((s) => `${s + 1}号${view.players[s].name}`).join('、');
+      return `你的狼队友：${names || '无'}`;
+    }
+    if (self.role === 'witch' && self.witch) {
+      return `解药：${self.witch.antidoteLeft ? '可用' : '已用完'} · 毒药：${self.witch.poisonLeft ? '可用' : '已用完'}`;
+    }
+    return '';
+  }
+
+  function optionsHtml(list, valueKey, labelFn) {
+    return list
+      .map((item) => `<option value="${valueKey(item)}">${labelFn(item)}</option>`)
+      .join('');
+  }
+
+  function askSpeechInternal(view, { title = '发言', passLabel = '过' } = {}) {
+    const selfSeat = view.self.seat;
+    const others = view.players.filter((p) => p.seat !== selfSeat && p.alive);
+    const panel = el('action-panel');
+    const hint = privateHint(view);
+    panel.innerHTML = `
+      <div class="speech-panel panel">
+        <div class="action-title">${title}</div>
+        ${hint ? `<p class="speech-private">${hint}</p>` : ''}
+        <div class="speech-grid">
+          <label class="speech-field">声明身份
+            <select id="sel-claim">
+              <option value="">不声明</option>
+              <option value="seer">预言家</option>
+              <option value="witch">女巫</option>
+              <option value="hunter">猎人</option>
+              <option value="villager">村民</option>
+            </select>
+          </label>
+          <div class="speech-field claim-extra hidden" id="claim-extra">查验结果
+            <div class="inline-pair">
+              <select id="sel-claim-target">
+                ${optionsHtml(
+                  view.players,
+                  (p) => String(p.seat),
+                  (p) => `${p.seat + 1}号 ${p.name}${p.alive ? '' : '（已出局）'}`
+                )}
+              </select>
+              <select id="sel-claim-result">
+                <option value="wolf">狼人</option>
+                <option value="good">好人</option>
+              </select>
+            </div>
+          </div>
+          <div class="speech-field">态度
+            <div class="inline-pair">
+              <select id="sel-attitude">
+                <option value="">不表态</option>
+                <option value="strong">强烈怀疑</option>
+                <option value="weak">有点怀疑</option>
+                <option value="support">支持站边</option>
+                <option value="oppose">反对</option>
+              </select>
+              <select id="sel-attitude-target">
+                <option value="">选择对象</option>
+                ${optionsHtml(
+                  others,
+                  (p) => String(p.seat),
+                  (p) => `${p.seat + 1}号 ${p.name}`
+                )}
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="speech-field">补充一句话
+          <input id="input-speech-note" maxlength="50" placeholder="补一句你想说的话（可选，AI 可能会引用）">
+        </div>
+        <div class="speech-error" id="speech-error"></div>
+        <div class="action-buttons">
+          <button class="btn btn-gold" id="btn-speech-submit">发言</button>
+          <button class="btn" id="btn-speech-pass">${passLabel}</button>
+        </div>
+      </div>`;
+    UI.highlightSpeaker(selfSeat);
+
+    const claimSel = el('sel-claim');
+    claimSel.addEventListener('change', () => {
+      el('claim-extra').classList.toggle('hidden', claimSel.value !== 'seer');
+    });
+
+    return new Promise((resolve) => {
+      const finish = (intent) => {
+        panel.innerHTML = '';
+        UI.clearSpeaker();
+        resolve(intent);
+      };
+      const empty = { claim: null, accusation: null, stance: null, note: '', text: '' };
+      el('btn-speech-pass').addEventListener('click', () => finish({ ...empty }));
+
+      el('btn-speech-submit').addEventListener('click', () => {
+        const err = el('speech-error');
+        err.textContent = '';
+        const intent = { claim: null, accusation: null, stance: null, note: '', text: '' };
+        const claimRole = claimSel.value;
+        if (claimRole) {
+          if (claimRole === 'seer') {
+            intent.claim = {
+              role: 'seer',
+              checkTarget: Number(el('sel-claim-target').value),
+              checkResult: el('sel-claim-result').value,
+            };
+          } else {
+            intent.claim = { role: claimRole, checkTarget: null, checkResult: null };
+          }
+        }
+        const attitude = el('sel-attitude').value;
+        if (attitude) {
+          const targetVal = el('sel-attitude-target').value;
+          if (targetVal === '') {
+            err.textContent = '选择态度时需要先指定一名玩家。';
+            return;
+          }
+          const target = Number(targetVal);
+          if (attitude === 'strong' || attitude === 'weak') {
+            intent.accusation = { target, strength: attitude };
+          } else {
+            intent.stance = { target, kind: attitude };
+          }
+        }
+        intent.note = el('input-speech-note').value.trim().slice(0, 50);
+        intent.text = intent.note;
+        finish(intent);
+      });
+    });
+  }
+
+  UI.askSpeech = (view) => askSpeechInternal(view, {});
+  UI.askLastWords = (view) => askSpeechInternal(view, { title: '遗言', passLabel: '不说了' });
+
+  UI.describeIntent = function (intent, view) {
+    if (!intent) return '（过）';
+    const parts = [];
+    if (intent.claim) {
+      if (intent.claim.role === 'seer') {
+        const name = (view.players[intent.claim.checkTarget] || {}).name || '';
+        parts.push(
+          `我是预言家，${intent.claim.checkTarget + 1}号 ${name} 是${intent.claim.checkResult === 'wolf' ? '狼人' : '好人'}`
+        );
+      } else {
+        parts.push(`我是${ROLE(intent.claim.role).name}`);
+      }
+    }
+    if (intent.accusation) {
+      const name = (view.players[intent.accusation.target] || {}).name || '';
+      parts.push(
+        `${intent.accusation.strength === 'strong' ? '我强烈怀疑' : '我怀疑'} ${intent.accusation.target + 1}号 ${name}`
+      );
+    }
+    if (intent.stance) {
+      const name = (view.players[intent.stance.target] || {}).name || '';
+      parts.push(
+        `${intent.stance.kind === 'support' ? '我支持' : '我反对'} ${intent.stance.target + 1}号 ${name}`
+      );
+    }
+    if (intent.note) parts.push(intent.note);
+    return parts.length ? `${parts.join('，')}。` : '（过）';
+  };
+
   UI._setLastView = (v) => { lastView = v; };
   UI._getLastView = () => lastView;
 })(typeof window !== 'undefined' ? window : globalThis);
