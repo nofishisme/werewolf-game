@@ -201,7 +201,8 @@
         }
       }
       this.night.wolfTarget = target;
-      this.phase = 'night_witch';
+      const witchAlive = this.players.some((p) => p.role === 'witch' && p.alive);
+      this.phase = witchAlive ? 'night_witch' : 'night_seer';
       return { target };
     }
 

@@ -340,11 +340,12 @@
     const claimants = seerClaimSeats(view);
     if (claimants.length && self.role !== 'seer') {
       const believed = claimants[0];
-      const rival = claimants.find((s) => s !== believed);
-      const supportSelf = believed === self.seat;
-      const target = supportSelf ? rival : believed;
-      if (target !== undefined && rng() < 0.7) {
-        const kind = supportSelf ? 'oppose' : 'support';
+      const aliveClaimants = claimants.filter(
+        (s) => s !== self.seat && view.players[s].alive
+      );
+      if (aliveClaimants.length && rng() < 0.7) {
+        const target = aliveClaimants[0];
+        const kind = target === believed ? 'support' : 'oppose';
         intent.stance = { target, kind };
         intent.text = composeFromKey(view, kind === 'support' ? 'support' : 'oppose', target, rng);
         return intent;
