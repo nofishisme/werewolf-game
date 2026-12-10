@@ -29,6 +29,12 @@
       if (handlers.onStart) handlers.onStart();
     });
     el('btn-sound').addEventListener('click', () => UI.sound.toggle());
+    el('btn-speed').addEventListener('click', () => {
+      if (handlers.onSpeedToggle) handlers.onSpeedToggle();
+    });
+    el('btn-skip').addEventListener('click', () => {
+      if (handlers.onSkip) handlers.onSkip();
+    });
     el('btn-log').addEventListener('click', () => el('scroll-panel').classList.toggle('hidden'));
     el('btn-identity').addEventListener('click', () => openIdentityCard());
     el('overlay').addEventListener('click', (e) => {
@@ -50,6 +56,11 @@
     const isNight = typeof phase === 'string' && phase.indexOf('night') === 0;
     el('phase-day').textContent = isNight ? `第 ${day} 夜` : `第 ${day} 天 · 议事`;
     if (aliveCount != null) el('alive-count').textContent = `存活 ${aliveCount} / 9`;
+  };
+
+  UI.setStageText = function (text) {
+    const stage = el('stage-text');
+    if (stage) stage.textContent = text;
   };
 
   function makeStars() {
@@ -280,6 +291,7 @@
   /* ================= 事件横幅 ================= */
 
   UI.showEventBanner = function (text) {
+    if (UI._fastForward) return Promise.resolve();
     openOverlay(`<div class="event-banner">${text}</div>`);
     return new Promise((resolve) => {
       setTimeout(() => {
@@ -308,12 +320,14 @@
     el('table-center').querySelector('#stage-text').textContent = '你已出局 · 正在观战';
     el('btn-speed').classList.remove('hidden');
     el('btn-skip').classList.remove('hidden');
+    el('btn-identity').classList.add('hidden');
     if (ring) ring.classList.add('spectating');
   };
 
   /* ================= 节奏与选人工具（Task 12） ================= */
 
   UI._speed = 1;
+  UI._fastForward = false;
   UI.setSpeed = function (n) {
     UI._speed = Math.max(0.5, n);
   };
@@ -328,17 +342,20 @@
   };
 
   function overlayWait(ms) {
+    if (UI._fastForward) return Promise.resolve();
     const scaled = prefersReduced() ? Math.min(ms, 260) : Math.max(200, Math.round(ms / UI._speed));
     return new Promise((resolve) => {
       let done = false;
       const finish = () => {
         if (done) return;
         done = true;
+        clearTimeout(timer);
+        el('overlay').removeEventListener('click', finish);
         closeOverlay();
         resolve();
       };
-      setTimeout(finish, scaled);
-      el('overlay').addEventListener('click', finish, { once: true });
+      const timer = setTimeout(finish, scaled);
+      el('overlay').addEventListener('click', finish);
     });
   }
 
@@ -368,6 +385,7 @@
   /* ================= 夜晚与黎明过场（Task 12） ================= */
 
   UI.playNightTransition = function (day) {
+    if (UI._fastForward) return Promise.resolve();
     openOverlay(`
       <div class="night-veil">
         <div class="veil-rune">☾</div>
@@ -379,6 +397,7 @@
   };
 
   UI.playDawnTransition = function (deaths, view) {
+    if (UI._fastForward) return Promise.resolve();
     const cards = (deaths || [])
       .map((d) => {
         const p = view.players[d.seat];
@@ -607,6 +626,7 @@
   };
 
   UI.showSpeech = function (seat, text, summary) {
+    if (UI._fastForward) return Promise.resolve();
     return new Promise((resolve) => {
       const seatEl = UI._seatEl(seat);
       if (!seatEl) {
@@ -863,6 +883,7 @@
   }
 
   UI.showVoteRound = function (votes) {
+    if (UI._fastForward) return Promise.resolve();
     openOverlay(`
       <div class="vote-board">
         <div class="action-title">投票进行中</div>
@@ -877,6 +898,7 @@
       const finish = () => {
         if (done) return;
         done = true;
+        el('overlay').removeEventListener('click', finish);
         closeOverlay();
         resolve();
       };
@@ -901,12 +923,13 @@
         UI.sound.play('vote');
         setTimeout(next, Math.max(80, Math.round(250 / UI._speed)));
       };
-      el('overlay').addEventListener('click', finish, { once: true });
+      el('overlay').addEventListener('click', finish);
       setTimeout(next, 250);
     });
   };
 
   UI.showVoteResult = function (tally, exiledSeat) {
+    if (UI._fastForward) return Promise.resolve();
     const names = (lastView && lastView.players) || [];
     const lines =
       tally && tally.length
@@ -929,14 +952,21 @@
         <button class="btn btn-gold" id="btn-tally-close">继续</button>
       </div>`);
     return new Promise((resolve) => {
-      el('btn-tally-close').addEventListener('click', () => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
         closeOverlay();
         resolve();
-      });
+      };
+      const timer = setTimeout(finish, Math.max(900, Math.round(3600 / UI._speed)));
+      el('btn-tally-close').addEventListener('click', finish);
     });
   };
 
   UI.showExile = function (seat, role) {
+    if (UI._fastForward) return Promise.resolve();
     const names = (lastView && lastView.players) || [];
     const name = (names[seat] || {}).name || '';
     const roleInfo = ROLE(role);
@@ -996,6 +1026,7 @@
   };
 
   UI.showHunterShot = function (shooterSeat, targetSeat) {
+    if (UI._fastForward) return Promise.resolve();
     const names = (lastView && lastView.players) || [];
     if (targetSeat == null) {
       openOverlay(`
