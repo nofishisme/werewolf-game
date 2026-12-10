@@ -291,6 +291,212 @@
       if (gods === 0 || villagers === 0) return 'wolves';
       return null;
     }
+
+    isGameOver() {
+      return this.getWinner() !== null;
+    }
+
+    _validateSpeechIntent(intent, seat) {
+      const bad = () => {
+        throw new Error('发言不合法');
+      };
+      if (!intent || typeof intent !== 'object') bad();
+      const { claim, accusation, stance, note, text } = intent;
+      if (claim !== null) {
+        if (!claim || typeof claim !== 'object') bad();
+        if (!WW.DATA.ROLES[claim.role]) bad();
+        if (claim.role === 'seer') {
+          if (!Number.isInteger(claim.checkTarget) || claim.checkTarget < 0 || claim.checkTarget > 8) bad();
+          if (!['wolf', 'good'].includes(claim.checkResult)) bad();
+        } else if (claim.checkTarget != null || claim.checkResult != null) {
+          bad();
+        }
+      }
+      if (accusation !== null) {
+        if (!accusation || typeof accusation !== 'object') bad();
+        const t = this.players[accusation.target];
+        if (!Number.isInteger(accusation.target) || !t || !t.alive || accusation.target === seat) bad();
+        if (!['strong', 'weak'].includes(accusation.strength)) bad();
+      }
+      if (stance !== null) {
+        if (!stance || typeof stance !== 'object') bad();
+        const t = this.players[stance.target];
+        if (!Number.isInteger(stance.target) || !t || !t.alive || stance.target === seat) bad();
+        if (!['support', 'oppose'].includes(stance.kind)) bad();
+      }
+      if (typeof note !== 'string' || note.length > 50) bad();
+      if (typeof text !== 'string') bad();
+    }
+
+    _pushSpeech(seat, intent, kind) {
+      this.memory.speeches.push({
+        seat,
+        day: this.day,
+        kind,
+        claim: intent.claim
+          ? {
+              role: intent.claim.role,
+              checkTarget: intent.claim.checkTarget ?? null,
+              checkResult: intent.claim.checkResult ?? null,
+            }
+          : null,
+        accusation: intent.accusation
+          ? { target: intent.accusation.target, strength: intent.accusation.strength }
+          : null,
+        stance: intent.stance
+          ? { target: intent.stance.target, kind: intent.stance.kind }
+          : null,
+        note: intent.note,
+        text: intent.text,
+      });
+    }
+
+    beginDiscussion() {
+      if (this.pendingHunterShot) throw new Error('阶段错误：等待猎人开枪');
+      if (!['dawn', 'exile'].includes(this.phase)) {
+        throw new Error('阶段错误：当前阶段不允许进入讨论');
+      }
+      const todaysDeaths = this.memory.deaths.filter((d) => d.day === this.day);
+      let start;
+      if (todaysDeaths.length) {
+        const dead = todaysDeaths[0].seat;
+        start = dead;
+        for (let i = 1; i <= 9; i++) {
+          const s = (dead + i) % 9;
+          if (this.players[s].alive) {
+            start = s;
+            break;
+          }
+        }
+      } else {
+        const alive = this.getAliveSeats();
+        start = alive[Math.floor(this.rng() * alive.length)];
+      }
+      const order = [];
+      for (let i = 0; i < 9; i++) {
+        const s = (start + i) % 9;
+        if (this.players[s].alive) order.push(s);
+      }
+      this.speakingOrder = order;
+      this.speechIndex = 0;
+      this.phase = 'discussion';
+      return order.slice();
+    }
+
+    recordSpeech(seat, intent) {
+      if (this.phase !== 'discussion') throw new Error('发言不合法：当前不在讨论阶段');
+      const expected = this.speakingOrder[this.speechIndex];
+      if (expected === undefined) throw new Error('发言不合法：所有玩家已发言');
+      if (seat !== expected) throw new Error('发言不合法：未轮到该玩家');
+      this._validateSpeechIntent(intent, seat);
+      this._pushSpeech(seat, intent, 'speech');
+      this.speechIndex += 1;
+    }
+
+    beginVote() {
+      if (this.phase !== 'discussion') throw new Error('阶段错误：当前不在讨论阶段');
+      if (this.speechIndex < this.speakingOrder.length) {
+        throw new Error('阶段错误：仍有玩家未发言');
+      }
+      this.votes = {};
+      this.phase = 'voting';
+    }
+
+    recordVote(seat, target) {
+      if (this.phase !== 'voting') throw new Error('阶段错误：当前不在投票阶段');
+      const p = this.players[seat];
+      if (!p || !p.alive) throw new Error('角色不允许此操作');
+      if (target !== null) {
+        const t = this.players[target];
+        if (!Number.isInteger(target) || !t || !t.alive || target === seat) {
+          throw new Error('目标无效');
+        }
+      }
+      this.votes[seat] = target;
+    }
+
+    resolveVote() {
+      if (this.phase !== 'voting') throw new Error('阶段错误：当前不在投票阶段');
+      const aliveSeats = this.getAliveSeats();
+      if (aliveSeats.some((s) => !(s in this.votes))) {
+        throw new Error('阶段错误：仍有玩家未投票');
+      }
+
+      const counts = new Map();
+      aliveSeats.forEach((s) => {
+        const t = this.votes[s];
+        if (t !== null) {
+          if (!counts.has(t)) counts.set(t, []);
+          counts.get(t).push(s);
+        }
+      });
+      const tally = [...counts.entries()]
+        .map(([seat, voters]) => ({ seat, count: voters.length, voters: voters.slice().sort((a, b) => a - b) }))
+        .sort((a, b) => b.count - a.count || a.seat - b.seat);
+
+      let exiledSeat = null;
+      if (tally.length) {
+        const top = tally[0].count;
+        const contenders = tally.filter((t) => t.count === top);
+        if (contenders.length === 1) exiledSeat = contenders[0].seat;
+      }
+
+      this.memory.votes.push({
+        day: this.day,
+        votes: aliveSeats.map((s) => ({ from: s, to: this.votes[s] })),
+        tally: structuredClone(tally),
+        exiledSeat,
+      });
+
+      this.pendingLastWords = [];
+      if (exiledSeat !== null) {
+        const p = this.players[exiledSeat];
+        p.alive = false;
+        p.deathDay = this.day;
+        p.deathCauses = ['vote'];
+        p.revealedRole = p.role;
+        this.memory.deaths.push({ seat: exiledSeat, day: this.day, causes: ['vote'], role: p.role });
+        this.pendingLastWords = [exiledSeat];
+        if (p.role === 'hunter') {
+          this.pendingHunterShot = { seat: exiledSeat, kind: 'vote' };
+          this.phase = 'hunter_shot';
+        } else {
+          this.phase = 'exile';
+        }
+      } else {
+        this.phase = 'exile';
+      }
+
+      return { tally, exiledSeat };
+    }
+
+    recordHunterShot(target) {
+      if (!this.pendingHunterShot) throw new Error('阶段错误：现在不是开枪时机');
+      const kind = this.pendingHunterShot.kind;
+      this.pendingHunterShot = null;
+      const deaths = [];
+      if (target !== null) {
+        const t = this.players[target];
+        if (!Number.isInteger(target) || !t || !t.alive) throw new Error('目标无效');
+        t.alive = false;
+        t.deathDay = this.day;
+        t.deathCauses = ['hunter_shot'];
+        t.revealedRole = t.role;
+        this.memory.deaths.push({ seat: target, day: this.day, causes: ['hunter_shot'], role: t.role });
+        deaths.push({ seat: target, causes: ['hunter_shot'] });
+      }
+      this.phase = kind === 'vote' ? 'exile' : 'dawn';
+      return { deaths };
+    }
+
+    recordLastWords(seat, intent) {
+      if (!this.pendingLastWords.includes(seat)) {
+        throw new Error('阶段错误：该玩家没有遗言机会');
+      }
+      this._validateSpeechIntent(intent, seat);
+      this.pendingLastWords = this.pendingLastWords.filter((s) => s !== seat);
+      this._pushSpeech(seat, intent, 'lastWords');
+    }
   }
 
   WW.GameEngine = GameEngine;
