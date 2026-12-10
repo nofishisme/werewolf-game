@@ -473,12 +473,15 @@
 
     recordHunterShot(target) {
       if (!this.pendingHunterShot) throw new Error('阶段错误：现在不是开枪时机');
+      if (target !== null) {
+        const t = this.players[target];
+        if (!Number.isInteger(target) || !t || !t.alive) throw new Error('目标无效');
+      }
       const kind = this.pendingHunterShot.kind;
       this.pendingHunterShot = null;
       const deaths = [];
       if (target !== null) {
         const t = this.players[target];
-        if (!Number.isInteger(target) || !t || !t.alive) throw new Error('目标无效');
         t.alive = false;
         t.deathDay = this.day;
         t.deathCauses = ['hunter_shot'];

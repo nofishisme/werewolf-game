@@ -78,3 +78,15 @@ test('预言家查验私密且不可重复验/验自己', () => {
   assert.strictEqual(e.getViewFor(3).self.seerChecks.length, 1);
   assert.strictEqual(r.deaths[0].seat, 7);
 });
+
+test('同一目标被刀又被毒：双死因合并，猎人不能开枪', () => {
+  const e = makeEngine();
+  e.beginNight();
+  [0,1,2].forEach(s => e.recordWolfVote(s, 5));
+  e.resolveWolfKill();
+  e.recordWitchAction({ action: 'poison', poisonTarget: 5 });
+  const r = e.resolveNight();
+  assert.deepStrictEqual(r.deaths, [{ seat: 5, causes: ['wolf', 'poison'] }]);
+  assert.strictEqual(e.pendingHunterShot, null);
+  assert.strictEqual(e.players[5].alive, false);
+});

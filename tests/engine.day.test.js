@@ -108,3 +108,45 @@ test('猎人枪杀最后一狼立即判好人胜', () => {
   e.recordHunterShot(0);
   assert.strictEqual(e.getWinner(), 'good'); // 最后一狼死亡
 });
+
+test('recordHunterShot 非法目标不破坏待开枪状态', () => {
+  const e = makeEngine();
+  e.players.forEach(p => { p.alive = false; p.revealedRole = p.role; });
+  [0,3,4,6,7,8].forEach(s => { e.players[s].alive = true; e.players[s].revealedRole = null; });
+  e.pendingHunterShot = { seat: 5, kind: 'vote' };
+  assert.throws(() => e.recordHunterShot(99), /目标无效/);
+  assert.deepStrictEqual(e.pendingHunterShot, { seat: 5, kind: 'vote' });
+  const shot = e.recordHunterShot(0);
+  assert.deepStrictEqual(shot.deaths, [{ seat: 0, causes: ['hunter_shot'] }]);
+});
+
+test('枪杀最后一狼与屠神同时达成：判好人胜', () => {
+  const e = makeEngine();
+  // 存活：狼0、村民6；已死：狼1/2、预言家3、女巫4、猎人5（最后一神）、村民7/8
+  e.players.forEach(p => { p.alive = false; p.revealedRole = p.role; });
+  [0, 6].forEach(s => { e.players[s].alive = true; e.players[s].revealedRole = null; });
+  e.pendingHunterShot = { seat: 5, kind: 'vote' };
+  assert.strictEqual(e.getWinner(), null);
+  e.recordHunterShot(0);
+  assert.strictEqual(e.getWinner(), 'good');
+});
+
+test('结构化发言完整进入公开记忆', () => {
+  const e = makeEngine();
+  const order = toDiscussion(e);
+  const intent = {
+    claim: { role: 'seer', checkTarget: 0, checkResult: 'wolf' },
+    accusation: { target: 1, strength: 'strong' },
+    stance: { target: 3, kind: 'support' },
+    note: '我验了他',
+    text: '我验了他',
+  };
+  e.recordSpeech(order[0], intent);
+  const last = e.memory.speeches[e.memory.speeches.length - 1];
+  assert.strictEqual(last.seat, order[0]);
+  assert.strictEqual(last.kind, 'speech');
+  assert.deepStrictEqual(last.claim, { role: 'seer', checkTarget: 0, checkResult: 'wolf' });
+  assert.deepStrictEqual(last.accusation, { target: 1, strength: 'strong' });
+  assert.deepStrictEqual(last.stance, { target: 3, kind: 'support' });
+  assert.strictEqual(last.note, '我验了他');
+});

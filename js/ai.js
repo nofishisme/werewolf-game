@@ -17,13 +17,29 @@
     return claims;
   }
 
+  function revealedRoleMap(view) {
+    const map = {};
+    view.memory.deaths.forEach((d) => {
+      if (d.role && !(d.seat in map)) map[d.seat] = d.role;
+    });
+    return map;
+  }
+
+  function credibleSeerClaimants(view) {
+    const revealed = revealedRoleMap(view);
+    return seerClaimSeats(view).filter((seat) => {
+      const role = revealed[seat];
+      return role === undefined || role === 'seer';
+    });
+  }
+
   function computeSuspicion(view, rng = Math.random) {
     const score = {};
     view.players.forEach((p) => {
       score[p.seat] = 0;
     });
 
-    const claimants = seerClaimSeats(view);
+    const claimants = credibleSeerClaimants(view);
     let believed = null;
     if (view.self.role === 'seer') {
       believed = view.self.seat;
@@ -50,15 +66,24 @@
       });
     }
 
-    const accusersByTarget = {};
+    const todayAccusers = {};
+    const prevAccusers = {};
     view.memory.speeches.forEach((sp) => {
-      if (sp.day !== view.day || !sp.accusation) return;
-      const t = sp.accusation.target;
-      if (!accusersByTarget[t]) accusersByTarget[t] = new Set();
-      accusersByTarget[t].add(sp.seat);
+      if (!sp.accusation) return;
+      const targetSeat = sp.accusation.target;
+      if (sp.day === view.day) {
+        if (!todayAccusers[targetSeat]) todayAccusers[targetSeat] = new Set();
+        todayAccusers[targetSeat].add(sp.seat);
+      } else if (sp.day === view.day - 1) {
+        if (!prevAccusers[targetSeat]) prevAccusers[targetSeat] = new Set();
+        prevAccusers[targetSeat].add(sp.seat);
+      }
     });
-    Object.entries(accusersByTarget).forEach(([seat, set]) => {
+    Object.entries(todayAccusers).forEach(([seat, set]) => {
       score[seat] += Math.min(15, set.size * 5);
+    });
+    Object.entries(prevAccusers).forEach(([seat, set]) => {
+      score[seat] += Math.min(6, set.size * 2);
     });
 
     const revealedWolf = new Set();
@@ -188,6 +213,39 @@
     return tpl.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? vars[k] : ''));
   }
 
+  function eventVars(view) {
+    const vars = {
+      deadSeat: '',
+      deadName: '',
+      voteFromSeat: '',
+      voteFromName: '',
+      voteToSeat: '',
+      voteToName: '',
+    };
+    const deaths = view.memory.deaths || [];
+    if (deaths.length) {
+      const d = deaths[deaths.length - 1];
+      const p = view.players[d.seat];
+      vars.deadSeat = String(d.seat + 1);
+      vars.deadName = p ? p.name : '';
+    }
+    const rounds = view.memory.votes || [];
+    for (let i = rounds.length - 1; i >= 0; i--) {
+      const voted = (rounds[i].votes || []).filter((v) => v.to != null);
+      if (voted.length) {
+        const v = voted[voted.length - 1];
+        const from = view.players[v.from];
+        const to = view.players[v.to];
+        vars.voteFromSeat = String(v.from + 1);
+        vars.voteFromName = from ? from.name : '';
+        vars.voteToSeat = String(v.to + 1);
+        vars.voteToName = to ? to.name : '';
+        break;
+      }
+    }
+    return vars;
+  }
+
   function buildVars(view, targetSeat, extra) {
     const target = targetSeat != null ? view.players[targetSeat] : null;
     const self = view.players[view.self.seat];
@@ -200,6 +258,7 @@
         day: String(view.day),
         quote: '',
       },
+      eventVars(view),
       extra || {}
     );
   }
@@ -210,6 +269,14 @@
     let text = fill(pick(pool, rng), buildVars(view, targetSeat));
     const pers = WW.DATA.PERSONALITIES[view.self.personality];
     if (pers && rng() < 0.15) text += ' ' + pick(pers.flavors, rng);
+    const ev = eventVars(view);
+    const eventPools = [];
+    if (ev.voteFromSeat) eventPools.push('eventVote');
+    if (ev.deadSeat) eventPools.push('eventDeath');
+    if (eventPools.length && rng() < 0.35) {
+      const eventKey = eventPools[Math.floor(rng() * eventPools.length)];
+      text += ' ' + fill(pick(pools[eventKey], rng), buildVars(view, targetSeat));
+    }
     const lastOther = [...view.memory.speeches]
       .reverse()
       .find((sp) => sp.seat !== view.self.seat && sp.note);
@@ -272,7 +339,9 @@
       const wolfChecks = checks.filter((c) => c.isWolf);
       const latestWolf = wolfChecks[wolfChecks.length - 1];
       const latest = checks[checks.length - 1];
-      const others = seerClaimSeats(view).filter((s) => s !== self.seat);
+      const others = credibleSeerClaimants(view).filter(
+        (s) => s !== self.seat && view.players[s].alive
+      );
       if (!ownSeerClaimed(view) && latestWolf) {
         intent.claim = { role: 'seer', checkTarget: latestWolf.target, checkResult: 'wolf' };
         intent.text = composeFromKey(view, 'seerClaimWolf', latestWolf.target, rng);
@@ -292,7 +361,7 @@
     if (
       self.role === 'wolf' &&
       !ownSeerClaimed(view) &&
-      seerClaimSeats(view).length === 0 &&
+      credibleSeerClaimants(view).length === 0 &&
       view.day <= 2 &&
       rng() < 0.4
     ) {
@@ -314,10 +383,16 @@
       }
     }
 
-    const accusedToday = view.memory.speeches
-      .filter((sp) => sp.day === view.day && sp.accusation && sp.accusation.target === self.seat)
+    const accusedRecently = view.memory.speeches
+      .filter(
+        (sp) =>
+          sp.accusation &&
+          sp.accusation.target === self.seat &&
+          (sp.day === view.day || sp.day === view.day - 1)
+      )
       .map((sp) => sp.seat);
-    if (accusedToday.length) {
+    if (accusedRecently.length) {
+      const accuser = accusedRecently[accusedRecently.length - 1];
       if (self.role === 'witch' && self.witch && rng() < 0.5) {
         intent.claim = { role: 'witch', checkTarget: null, checkResult: null };
         intent.text = composeFromKey(view, 'witchClaim', null, rng);
@@ -329,15 +404,15 @@
         return intent;
       }
       if (self.role === 'seer') {
-        intent.text = composeFromKey(view, 'seerDefend', accusedToday[0], rng);
+        intent.text = composeFromKey(view, 'seerDefend', accuser, rng);
         return intent;
       }
       const key = self.role === 'wolf' ? 'wolfDeflect' : 'defend';
-      intent.text = composeFromKey(view, key, accusedToday[0], rng);
+      intent.text = composeFromKey(view, key, accuser, rng);
       return intent;
     }
 
-    const claimants = seerClaimSeats(view);
+    const claimants = credibleSeerClaimants(view);
     if (claimants.length && self.role !== 'seer') {
       const believed = claimants[0];
       const aliveClaimants = claimants.filter(

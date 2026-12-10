@@ -203,6 +203,22 @@
         '猎人退场，记住我的枪声。',
         '我不是白死的，我的枪替我说了话。',
       ],
+      eventDeath: [
+        '昨晚 {deadSeat} 号 {deadName} 倒牌，刀口不会说谎，今天的信息量就藏在这里。',
+        '{deadName}（{deadSeat} 号）昨晚出事，我们得从他身边的人查起。',
+        '别忘了昨夜走的是 {deadSeat} 号 {deadName}，今天再乱票，等于替狼人收尸。',
+        '{deadSeat} 号 {deadName} 的刀口摆在这，谁急着转移话题谁就有问题。',
+        '复盘一下：{deadName} 昨夜被杀，凶手一定在最后几轮的发言里露过脸。',
+        '昨夜 {deadSeat} 号 {deadName} 没了，我希望今天出的人对得起这张刀口。',
+      ],
+      eventVote: [
+        '上一轮 {voteFromSeat} 号 {voteFromName} 把票投给了 {voteToSeat} 号 {voteToName}，这票型值得盘。',
+        '回看票型：{voteFromName} 投了 {voteToName}，这两个人里至少有一个心里有鬼。',
+        '{voteFromSeat} 号 {voteFromName} 昨天那票给了 {voteToName}，今天麻烦解释一下。',
+        '票不会说谎——{voteFromSeat} 号 {voteFromName} 投 {voteToName} 这一手，我记住了。',
+        '上一轮 {voteToName} 吃了 {voteFromName} 的票，今天的解释我等着的。',
+        '{voteFromName} 的票落在 {voteToName} 身上，这条线今天必须捋清楚。',
+      ],
     },
 
     HUMAN_NAME: '旅人',
